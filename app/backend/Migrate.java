@@ -76,27 +76,41 @@ final class Migrate {
         List<String> list = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         for (String line : text.split("\\R")) {
-            String trimmed = line.strip();
-            if (current.isEmpty() && (trimmed.isEmpty() || trimmed.startsWith("--"))) continue;
-            boolean block = BLOCK.matcher(current.isEmpty() ? trimmed : current).find();
-            if (trimmed.equals("/")) {
-                if (!current.isEmpty()) list.add(current.toString().strip());
+            if (line.strip().equals("/") && !open(mask(current))) {
+                if (!mask(current).isBlank()) list.add(current.toString().strip());
                 current.setLength(0);
                 continue;
             }
             current.append(line).append('\n');
-            if (!block && trimmed.endsWith(";")) {
-                String statement = current.toString().strip();
-                list.add(statement.substring(0, statement.length() - 1));
+            String code = mask(current);
+            if (!open(code) && !BLOCK.matcher(code).find() && code.stripTrailing().endsWith(";")) {
+                list.add(current.substring(0, code.lastIndexOf(';')).strip());
                 current.setLength(0);
             }
         }
-        if (!current.toString().isBlank()) list.add(current.toString().strip());
+        if (!mask(current).isBlank()) list.add(current.toString().strip());
         return list;
     }
 
+    /** The same text with comments blanked and quoted text filled in, so neither is read as SQL. Same length. */
+    private static String mask(CharSequence sql) {
+        return TOKEN.matcher(sql).replaceAll(found -> {
+            String token = found.group();
+            return (token.startsWith("-") || token.startsWith("/") ? " " : "x").repeat(token.length());
+        });
+    }
+
+    /** Inside a comment or quoted text that has not ended yet. */
+    private static boolean open(String code) {
+        return code.contains("/*") || code.contains("'") || code.contains("\"");
+    }
+
+    private static final Pattern TOKEN = Pattern.compile(
+            "--[^\\n]*|/\\*.*?\\*/|(?<![\\w$#])[nN]?[qQ]'(?:\\[.*?\\]|\\{.*?\\}|\\(.*?\\)|<.*?>|([^\\s\\[{(<]).*?\\1)'"
+                    + "|'(?:[^']|'')*'|\"[^\"]*\"", Pattern.DOTALL);
+
     private static final Pattern BLOCK = Pattern.compile(
-            "^\\s*(declare|begin|create\\s+(or\\s+replace\\s+)?(editionable\\s+)?(procedure|function|trigger|package|type))\\b",
+            "^\\s*(declare|begin|create\\s+(or\\s+replace\\s+)?((non)?editionable\\s+)?(procedure|function|trigger|package|type))\\b",
             Pattern.CASE_INSENSITIVE);
 
     private static void createIfMissing(Statement sql, String table) throws SQLException {
